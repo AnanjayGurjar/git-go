@@ -4,9 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"compress/zlib"
+	"crypto/sha1"
 	"fmt"
+	"io"
 	"log"
 	"os"
+	"path/filepath"
+	"strings"
 )
 
 // Usage: your_program.sh <command> <arg1> <arg2> ...
@@ -84,6 +88,66 @@ func main() {
 		if scanner.Scan() {
 			fmt.Print(scanner.Text())
 		}
+	case "hash-object":
+		if len(os.Args) < 3 {
+			fmt.Fprintf(os.Stderr, "require the hash of the file to read")
+			os.Exit(1)
+		}
+		writeFlag := false
+		var fileName string
+		if os.Args[2] == "-w" {
+			writeFlag = true
+			fileName = os.Args[3]
+		} else {
+			fileName = os.Args[2]
+		}
+		file, err := os.Open(fileName)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "hast-object: Error while reading the file")
+			os.Exit(1)
+		}
+		defer file.Close()
+
+		buffer := make([]byte, 1024)
+		var sb strings.Builder
+		for {
+			n, err := file.Read(buffer)
+			if err == io.EOF {
+				break // End of file reached
+			}
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "hast-object: Error while reading the file")
+				os.Exit(1)
+			}
+			sb.WriteString(string(buffer[:n]))
+		}
+		data := sb.String()
+		length := len(data)
+
+		stringToSHA := fmt.Sprintf("blob %d\x00%s", length, data)
+
+		hasher := sha1.New()
+		hasher.Write([]byte(stringToSHA))
+		result := fmt.Sprintf("%x", hasher.Sum(nil))
+		fmt.Printf(result)
+
+		if writeFlag {
+			//write to zlib file
+			dirPath := fmt.Sprintf(".git/objects/%s/", result[0:2])
+			if err := os.MkdirAll(dirPath, os.ModeDir); err == nil {
+				file, err := os.Create(filepath.Join(dirPath, result[2:]))
+				if err != nil {
+					fmt.Fprint(os.Stderr, "Error writing to object")
+					os.Exit(1)
+				}
+				defer file.Close()
+
+				zlibWriter := zlib.NewWriter(file)
+				defer zlibWriter.Close()
+				zlibWriter.Write([]byte(stringToSHA))
+			}
+		}
+
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command %s\n", command)
 		os.Exit(1)
