@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -18,6 +19,99 @@ type TREE struct {
 	Type string
 	Sha  []byte
 	Name string
+}
+
+func readDir(dirPath string) []byte {
+	entries, err := os.ReadDir(dirPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].Name() < entries[j].Name()
+	})
+
+	// fmt.Printf("Listing contents of %s:\n", dirPath)
+	var createdTree strings.Builder
+	var sha []byte
+	var byteData []byte
+	for _, entry := range entries {
+		if entry.Name()[0] == '.' {
+			continue
+		}
+
+		// fmt.Printf(" [Processed entry ] %s\n", entry.Name())
+		if entry.IsDir() {
+			sha = readDir(filepath.Join(dirPath, entry.Name()))
+			byteData = []byte(fmt.Sprintf("40000 %s", entry.Name()))
+		} else {
+			// fmt.Printf(" [FILE] %s\n", entry.Name())
+			sha = convertToSHAAndWrite("blob", readDataFromFile(filepath.Join(dirPath, entry.Name())), true)
+			byteData = []byte(fmt.Sprintf("100644 %s", entry.Name()))
+
+		}
+		createdTree.Write(byteData)
+		createdTree.WriteByte('\x00')
+		createdTree.Write(sha)
+
+	}
+	return convertToSHAAndWrite("tree", &createdTree, true)
+}
+
+func readDataFromFile(fileName string) *strings.Builder {
+
+	file, err := os.Open(fileName)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "hast-object: Error while reading the file")
+		os.Exit(1)
+	}
+	defer file.Close()
+
+	buffer := make([]byte, 1024)
+	var sb strings.Builder
+	for {
+		n, err := file.Read(buffer)
+		if err == io.EOF {
+			break // End of file reached
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "hast-object: Error while reading the file")
+			os.Exit(1)
+		}
+		sb.WriteString(string(buffer[:n]))
+	}
+
+	return &sb
+}
+
+func convertToSHAAndWrite(datatype string, sb *strings.Builder, createObj bool) []byte {
+	data := sb.String()
+	length := len(data)
+
+	stringToSHA := fmt.Sprintf("%s %d\x00%s", datatype, length, data)
+
+	hasher := sha1.New()
+	hasher.Write([]byte(stringToSHA))
+	computedSHA := hasher.Sum(nil)
+	result := fmt.Sprintf("%x", computedSHA)
+
+	//write to zlib file
+	if createObj {
+		dirPath := fmt.Sprintf(".git/objects/%s/", result[0:2])
+		if err := os.MkdirAll(dirPath, os.ModeDir); err == nil {
+			file, err := os.Create(filepath.Join(dirPath, result[2:]))
+			if err != nil {
+				fmt.Fprint(os.Stderr, "Error writing to object")
+				os.Exit(1)
+			}
+			defer file.Close()
+
+			zlibWriter := zlib.NewWriter(file)
+			defer zlibWriter.Close()
+			zlibWriter.Write([]byte(stringToSHA))
+		}
+	}
+	return computedSHA
 }
 
 func onNull(data []byte, atEOF bool) (advance int, token []byte, err error) {
@@ -107,52 +201,10 @@ func main() {
 		} else {
 			fileName = os.Args[2]
 		}
-		file, err := os.Open(fileName)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "hast-object: Error while reading the file")
-			os.Exit(1)
-		}
-		defer file.Close()
+		readedData := readDataFromFile(fileName)
+		shaBytes := convertToSHAAndWrite("blob", readedData, writeFlag)
+		fmt.Printf("%x", shaBytes)
 
-		buffer := make([]byte, 1024)
-		var sb strings.Builder
-		for {
-			n, err := file.Read(buffer)
-			if err == io.EOF {
-				break // End of file reached
-			}
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "hast-object: Error while reading the file")
-				os.Exit(1)
-			}
-			sb.WriteString(string(buffer[:n]))
-		}
-		data := sb.String()
-		length := len(data)
-
-		stringToSHA := fmt.Sprintf("blob %d\x00%s", length, data)
-
-		hasher := sha1.New()
-		hasher.Write([]byte(stringToSHA))
-		result := fmt.Sprintf("%x", hasher.Sum(nil))
-		fmt.Printf(result)
-
-		if writeFlag {
-			//write to zlib file
-			dirPath := fmt.Sprintf(".git/objects/%s/", result[0:2])
-			if err := os.MkdirAll(dirPath, os.ModeDir); err == nil {
-				file, err := os.Create(filepath.Join(dirPath, result[2:]))
-				if err != nil {
-					fmt.Fprint(os.Stderr, "Error writing to object")
-					os.Exit(1)
-				}
-				defer file.Close()
-
-				zlibWriter := zlib.NewWriter(file)
-				defer zlibWriter.Close()
-				zlibWriter.Write([]byte(stringToSHA))
-			}
-		}
 	case "ls-tree":
 		if len(os.Args) < 3 {
 			fmt.Fprintf(os.Stderr, "require the hash of the file to read")
@@ -231,6 +283,12 @@ func main() {
 				fmt.Println(tree.Name)
 			}
 		}
+
+	case "write-tree":
+		dirPath := "."
+		outputSHA := readDir(dirPath)
+		fmt.Printf("%x", outputSHA)
+
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command %s\n", command)
 		os.Exit(1)
