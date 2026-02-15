@@ -289,6 +289,39 @@ func main() {
 		outputSHA := readDir(dirPath)
 		fmt.Printf("%x", outputSHA)
 
+	case "commit-tree":
+		treeSHA := os.Args[2]
+		var parentSHA string
+		var message string
+		if os.Args[3] == "-p" {
+			parentSHA = os.Args[4]
+			message = os.Args[6]
+		} else {
+			message = os.Args[4]
+		}
+		var commitContent strings.Builder
+
+		commitContent.WriteString(fmt.Sprintf("tree %s", treeSHA))
+		commitContent.WriteByte('\n')
+		if os.Args[3] == "-p" {
+			commitContent.WriteString(fmt.Sprintf("parent %s", parentSHA))
+			commitContent.WriteByte('\n')
+		}
+
+		commitContent.WriteString("author Ananjay Gurjar <ananjaygurjar92@gmail.com> 1234567890 +0000")
+		commitContent.WriteByte('\n')
+
+		commitContent.WriteString("commiter Ananjay Gurjar <ananjaygurjar92@gmail.com> 1234567890 +0000")
+		commitContent.WriteByte('\n')
+
+		commitContent.WriteByte('\n')
+
+		commitContent.WriteString(message)
+		commitContent.WriteByte('\n')
+
+		commitSHA := convertToSHAAndWrite("commit", &commitContent, true)
+		fmt.Printf("%x", commitSHA)
+
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command %s\n", command)
 		os.Exit(1)
